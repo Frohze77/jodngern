@@ -4,14 +4,14 @@
 
 **แดชบอร์ดบันทึกรายรับ-รายจ่ายยุคใหม่ พร้อม AI สแกนสลิปโอนเงินอัตโนมัติ และระบบซิงก์ข้อมูลบน Cloud**
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-zentflow--dashboard.vercel.app-10B981?style=for-the-badge&logo=vercel&logoColor=white)](https://zentflow-dashboard.vercel.app)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-jodngern.vercel.app-10B981?style=for-the-badge&logo=vercel&logoColor=white)](https://jodngern.vercel.app)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Neon Postgres](https://img.shields.io/badge/Neon-Postgres-00E599?style=for-the-badge&logo=postgresql&logoColor=black)](https://neon.tech/)
 
 <br />
 
-### 🌐 [คลิกเพื่อเปิดใช้งานเว็บจริง: https://zentflow-dashboard.vercel.app](https://zentflow-dashboard.vercel.app)
+### 🌐 [คลิกเพื่อเปิดใช้งานเว็บจริง: https://jodngern.vercel.app](https://jodngern.vercel.app)
 
 </div>
 
@@ -19,7 +19,7 @@
 
 ## 📱 ลิงก์ใช้งานและวิธีเริ่มต้นใช้งาน
 
-- **เปิดใช้งานออนไลน์ (รองรับทั้งมือถือและคอมพิวเตอร์):** https://zentflow-dashboard.vercel.app
+- **เปิดใช้งานออนไลน์ (รองรับทั้งมือถือและคอมพิวเตอร์):** https://jodngern.vercel.app
 - **วิธีใช้งานเบื้องต้น:**
   1. กดปุ่ม **`สมัครสมาชิก`** หรือ **`เข้าสู่ระบบ`** เพื่อเปิดใช้งาน **Cloud Sync** (ข้อมูลจะซิงก์ตรงกันทั้งมือถือและคอมพิวเตอร์)
   2. กดปุ่ม **`แนบสลิป`** เพื่ออัปโหลดสลิปโอนเงินให้ AI กรอกตัวเลขให้ หรือกด **`+ เพิ่มรายรับ`** / **`- เพิ่มรายจ่าย`** เพื่อบันทึกเอง
