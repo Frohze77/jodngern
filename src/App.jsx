@@ -30,6 +30,7 @@ import AuthModal from './components/AuthModal';
 const STORAGE_KEY = 'zentflow_transactions_v2';
 const THEME_KEY = 'zentflow_theme_v1';
 const BUDGET_KEY = 'zentflow_budget_v1';
+const DEFAULT_MONTHLY_BUDGET = 40000;
 
 function getTodayLocalISO() {
   const now = new Date();
@@ -92,9 +93,9 @@ export default function App() {
   const [monthlyBudget, setMonthlyBudget] = useState(() => {
     try {
       const saved = Number(localStorage.getItem(BUDGET_KEY));
-      return saved > 0 ? saved : 40000;
+      return saved > 0 ? saved : DEFAULT_MONTHLY_BUDGET;
     } catch {
-      return 40000;
+      return DEFAULT_MONTHLY_BUDGET;
     }
   });
 
@@ -142,6 +143,7 @@ export default function App() {
           setTransactions(importData.transactions || []);
           try {
             localStorage.removeItem(STORAGE_KEY);
+            localStorage.removeItem(BUDGET_KEY);
           } catch {
             // ignore
           }
@@ -156,6 +158,11 @@ export default function App() {
         const data = await res.json();
         setTransactions(data.transactions || []);
         if (data.monthlyBudget) setMonthlyBudget(data.monthlyBudget);
+        try {
+          localStorage.removeItem(BUDGET_KEY);
+        } catch {
+          // ignore
+        }
       }
     },
     [showToast]
@@ -188,7 +195,11 @@ export default function App() {
   useEffect(() => {
     if (authChecking || currentUser) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions));
+      if (transactions.length === 0) {
+        localStorage.removeItem(STORAGE_KEY);
+      } else {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions));
+      }
     } catch {
       // ignore
     }
@@ -205,13 +216,19 @@ export default function App() {
     }
   }, [darkMode]);
 
+  // Persist budget to localStorage only when using guest/local mode
   useEffect(() => {
+    if (authChecking || currentUser) return;
     try {
-      localStorage.setItem(BUDGET_KEY, String(monthlyBudget));
+      if (monthlyBudget === DEFAULT_MONTHLY_BUDGET) {
+        localStorage.removeItem(BUDGET_KEY);
+      } else {
+        localStorage.setItem(BUDGET_KEY, String(monthlyBudget));
+      }
     } catch {
       // ignore
     }
-  }, [monthlyBudget]);
+  }, [monthlyBudget, currentUser, authChecking]);
 
   const availableMonths = useMemo(() => {
     const set = new Set([DEFAULT_MONTH]);
@@ -296,16 +313,36 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
-      await fetch('/api/auth', {
+      const res = await fetch('/api/auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'logout' }),
       });
+      if (!res.ok) {
+        throw new Error('LOGOUT_FAILED');
+      }
+    } catch {
+      showToast('ออกจากระบบไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่');
+      return;
+    }
+
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(BUDGET_KEY);
     } catch {
       // ignore
     }
+
     setCurrentUser(null);
-    setTransactions(readLocalTransactions());
+    setTransactions([]);
+    setMonthlyBudget(DEFAULT_MONTHLY_BUDGET);
+    setBudgetDraft(String(DEFAULT_MONTHLY_BUDGET));
+    setEditingBudget(false);
+    setEditingTx(null);
+    setModalOpen(false);
+    setConfirmClearOpen(false);
+    setSelectedMonth(DEFAULT_MONTH);
+    setActiveTab('overview');
     showToast('ออกจากระบบแล้ว');
   };
 
