@@ -83,7 +83,7 @@ export default function AuthModal({
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {isRegister ? 'สมัครสมาชิก ZentFlow' : 'เข้าสู่ระบบ ZentFlow'}
+                {isRegister ? 'สมัครสมาชิก JodNgern' : 'เข้าสู่ระบบ JodNgern'}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 ซิงก์ข้อมูลระหว่างมือถือและคอมพิวเตอร์บน Cloud

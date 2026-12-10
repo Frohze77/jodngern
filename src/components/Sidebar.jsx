@@ -58,10 +58,10 @@ export default function Sidebar({
             </div>
             <div>
               <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white leading-none">
-                ZentFlow
+                JodNgern
               </h1>
               <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                Personal Finance UI
+                จดเงิน • Smart Finance
               </span>
             </div>
           </div>

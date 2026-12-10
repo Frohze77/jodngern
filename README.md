@@ -1,6 +1,6 @@
 <div align="center">
 
-# 💸 ZentFlow — Personal Finance & AI Slip Dashboard
+# 💸 JodNgern (จดเงิน) — Personal Finance & AI Slip Dashboard
 
 **แดชบอร์ดบันทึกรายรับ-รายจ่ายยุคใหม่ พร้อม AI สแกนสลิปโอนเงินอัตโนมัติ และระบบซิงก์ข้อมูลบน Cloud**
 
