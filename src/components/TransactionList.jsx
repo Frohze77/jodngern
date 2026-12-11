@@ -6,7 +6,9 @@ import {
   ArrowUpDown,
   Receipt,
   Plus,
+  Download,
 } from 'lucide-react';
+import { exportTransactionsCsv } from '../utils/exportCsv';
 import {
   formatCurrency,
   formatThaiDate,
@@ -24,13 +26,15 @@ export default function TransactionList({
   title = 'รายการธุรกรรมล่าสุด',
   limit,
   onViewAll,
+  exportLabel = 'all',
+  onExported,
 }) {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'income' | 'expense'
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [sortBy, setSortBy] = useState('date-desc'); // 'date-desc' | 'amount-desc'
 
-  const filtered = useMemo(() => {
+  const filteredAll = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = transactions.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
@@ -51,8 +55,19 @@ export default function TransactionList({
       return b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
     });
 
-    return limit ? list.slice(0, limit) : list;
-  }, [transactions, search, typeFilter, categoryFilter, sortBy, limit]);
+    return list;
+  }, [transactions, search, typeFilter, categoryFilter, sortBy]);
+
+  const filtered = useMemo(
+    () => (limit ? filteredAll.slice(0, limit) : filteredAll),
+    [filteredAll, limit]
+  );
+
+  const handleExportCsv = () => {
+    if (exportTransactionsCsv(filteredAll, exportLabel)) {
+      onExported?.(filteredAll.length);
+    }
+  };
 
   const getPaymentLabel = (id) =>
     PAYMENT_METHODS.find((m) => m.id === id)?.label || 'โอนธนาคาร';
@@ -76,7 +91,7 @@ export default function TransactionList({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {onViewAll && transactions.length > (limit || 0) && (
               <button
                 type="button"
@@ -86,6 +101,17 @@ export default function TransactionList({
                 ดูทั้งหมด →
               </button>
             )}
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={filteredAll.length === 0}
+              title="ส่งออกรายการเป็นไฟล์ CSV (เปิดใน Excel / Google Sheets ได้)"
+              className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-2 rounded-xl bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">ส่งออก CSV</span>
+              <span className="sm:hidden">CSV</span>
+            </button>
             <button
               type="button"
               onClick={() => onOpenAdd('expense')}

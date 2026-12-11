@@ -1,3 +1,27 @@
+import { getSessionUserId } from './_lib/auth.js';
+
+const RATE_WINDOW_MS = 60 * 1000; // 1 minute
+const RATE_MAX_PER_WINDOW = 20; // allows 2 batches of 10 slips/min
+const MAX_BASE64_LENGTH = 5_500_000; // ~4 MB decoded
+const rateBuckets = new Map();
+
+function checkRateLimit(key) {
+  const now = Date.now();
+  const timestamps = (rateBuckets.get(key) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (timestamps.length >= RATE_MAX_PER_WINDOW) {
+    rateBuckets.set(key, timestamps);
+    return false;
+  }
+  timestamps.push(now);
+  rateBuckets.set(key, timestamps);
+  // Prevent unbounded memory growth across many unique IPs
+  if (rateBuckets.size > 500) {
+    const oldestKey = rateBuckets.keys().next().value;
+    if (oldestKey) rateBuckets.delete(oldestKey);
+  }
+  return true;
+}
+
 const ALLOWED_CATEGORIES = [
   'food',
   'housing',
@@ -132,15 +156,49 @@ async function callGeminiWithFallback({ apiKey, imageBase64, mimeType, todayIso 
 
 export async function POST(request) {
   try {
+    const uid = getSessionUserId(request);
+    const userProvidedKey = (request.headers.get('x-gemini-api-key') || '').trim();
+    const serverKey = (process.env.GEMINI_API_KEY || '').trim();
+
+    if (!userProvidedKey && !uid) {
+      return Response.json(
+        {
+          error: 'AUTH_REQUIRED',
+          message: 'กรุณาเข้าสู่ระบบเพื่อใช้ AI อ่านสลิปฟรี หรือใส่ Gemini API Key ของคุณเอง',
+        },
+        { status: 401 }
+      );
+    }
+
+    const clientIp =
+      (request.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'unknown';
+    const rateKey = uid ? `usr:${uid}` : `ip:${clientIp}`;
+    if (!checkRateLimit(rateKey)) {
+      return Response.json(
+        {
+          error: 'RATE_LIMITED',
+          message: 'ส่งคำขออ่านสลิปถี่เกินไป กรุณารอสักครู่ (1 นาที) แล้วลองใหม่',
+        },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json().catch(() => null);
-    if (!body || !body.imageBase64) {
+    if (!body || typeof body.imageBase64 !== 'string' || !body.imageBase64) {
       return Response.json(
         { error: 'INVALID_REQUEST', message: 'ไม่พบข้อมูลรูปภาพสลิป' },
         { status: 400 }
       );
     }
 
-    const apiKey = (process.env.GEMINI_API_KEY || request.headers.get('x-gemini-api-key') || '').trim();
+    if (body.imageBase64.length > MAX_BASE64_LENGTH) {
+      return Response.json(
+        { error: 'PAYLOAD_TOO_LARGE', message: 'ขนาดรูปภาพใหญ่เกินไป กรุณาเลือกรูปที่เล็กลง' },
+        { status: 413 }
+      );
+    }
+
+    const apiKey = userProvidedKey || serverKey;
     if (!apiKey) {
       return Response.json(
         {

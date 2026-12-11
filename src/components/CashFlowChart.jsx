@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { BarChart3 } from 'lucide-react';
 import { formatCurrency } from '../data/mockData';
 
@@ -20,6 +20,26 @@ const THAI_MONTHS_SHORT = [
 export default function CashFlowChart({ transactions, selectedMonth }) {
   const [mode, setMode] = useState('monthly'); // 'monthly' | 'daily'
   const [hoveredIdx, setHoveredIdx] = useState(null);
+  const [pinnedIdx, setPinnedIdx] = useState(null);
+  const chartContainerRef = useRef(null);
+
+  useEffect(() => {
+    setPinnedIdx(null);
+    setHoveredIdx(null);
+  }, [mode, selectedMonth]);
+
+  useEffect(() => {
+    if (pinnedIdx === null) return;
+    const handleOutside = (e) => {
+      if (chartContainerRef.current && !chartContainerRef.current.contains(e.target)) {
+        setPinnedIdx(null);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    return () => document.removeEventListener('pointerdown', handleOutside);
+  }, [pinnedIdx]);
+
+  const activeIdx = pinnedIdx !== null ? pinnedIdx : hoveredIdx;
 
   const chartData = useMemo(() => {
     if (mode === 'monthly') {
@@ -144,7 +164,10 @@ export default function CashFlowChart({ transactions, selectedMonth }) {
       </div>
 
       {/* Chart Area */}
-      <div className="relative flex-1 min-h-[250px] flex flex-col justify-end">
+      <div
+        ref={chartContainerRef}
+        className="relative flex-1 min-h-[250px] flex flex-col justify-end"
+      >
         <div className="relative h-[220px] flex items-end pl-12 pr-2">
           {/* Y-Axis Gridlines */}
           <div className="absolute inset-0 left-12 flex flex-col justify-between pointer-events-none">
@@ -163,26 +186,44 @@ export default function CashFlowChart({ transactions, selectedMonth }) {
             {chartData.map((item, idx) => {
               const incomeH = Math.max(item.income > 0 ? 4 : 0, (item.income / maxVal) * 100);
               const expenseH = Math.max(item.expense > 0 ? 4 : 0, (item.expense / maxVal) * 100);
-              const isHovered = hoveredIdx === idx;
+              const isActive = activeIdx === idx;
               const net = item.income - item.expense;
+              const tooltipPosClass =
+                idx === 0
+                  ? 'left-0'
+                  : idx === chartData.length - 1
+                    ? 'right-0'
+                    : 'left-1/2 -translate-x-1/2';
 
               return (
                 <div
                   key={item.label}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${mode === 'daily' ? `วันที่ ${item.label}` : item.label}: รายรับ ${formatCurrency(item.income)}, รายจ่าย ${formatCurrency(item.expense)}`}
                   onMouseEnter={() => setHoveredIdx(idx)}
                   onMouseLeave={() => setHoveredIdx(null)}
-                  className="relative flex-1 h-full flex flex-col items-center justify-end group cursor-pointer"
+                  onClick={() => setPinnedIdx((prev) => (prev === idx ? null : idx))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setPinnedIdx((prev) => (prev === idx ? null : idx));
+                    }
+                  }}
+                  className="relative flex-1 h-full flex flex-col items-center justify-end group cursor-pointer focus:outline-none"
                 >
-                  {/* Hover Backdrop */}
+                  {/* Hover / Tap Backdrop */}
                   <div
                     className={`absolute inset-y-0 -inset-x-1 rounded-xl transition-colors ${
-                      isHovered ? 'bg-slate-100/70 dark:bg-slate-800/40' : ''
+                      isActive ? 'bg-slate-100/80 dark:bg-slate-800/50' : ''
                     }`}
                   />
 
                   {/* Tooltip */}
-                  {isHovered && (
-                    <div className="absolute -top-2 left-1/2 -translate-x-1/2 -translate-y-full z-30 w-44 p-2.5 rounded-xl bg-slate-900 dark:bg-slate-800 text-white shadow-xl border border-slate-700/80 text-xs pointer-events-none">
+                  {isActive && (
+                    <div
+                      className={`absolute -top-2 ${tooltipPosClass} -translate-y-full z-30 w-44 p-2.5 rounded-xl bg-slate-900 dark:bg-slate-800 text-white shadow-xl border border-slate-700/80 text-xs pointer-events-none`}
+                    >
                       <p className="font-semibold text-slate-200 mb-1.5 border-b border-slate-700/80 pb-1">
                         {mode === 'daily' ? `วันที่ ${item.label}` : item.label}
                       </p>
@@ -229,18 +270,23 @@ export default function CashFlowChart({ transactions, selectedMonth }) {
         {/* X-Axis Labels */}
         <div className="pl-12 pr-2 flex items-center justify-around gap-2 sm:gap-4 mt-2.5">
           {chartData.map((item, idx) => (
-            <span
+            <button
               key={item.label}
-              className={`flex-1 text-center text-[11px] sm:text-xs font-medium transition-colors ${
-                hoveredIdx === idx
+              type="button"
+              onClick={() => setPinnedIdx((prev) => (prev === idx ? null : idx))}
+              className={`flex-1 text-center text-[11px] sm:text-xs font-medium transition-colors cursor-pointer ${
+                activeIdx === idx
                   ? 'text-slate-900 dark:text-white font-semibold'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
               {item.label}
-            </span>
+            </button>
           ))}
         </div>
+        <p className="sm:hidden text-[10px] text-slate-400 dark:text-slate-500 text-center mt-2">
+          แตะที่แท่งกราฟเพื่อดูยอดรายละเอียด
+        </p>
       </div>
     </div>
   );

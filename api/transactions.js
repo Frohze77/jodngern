@@ -14,6 +14,18 @@ function mapTx(row) {
   };
 }
 
+function sanitizeCategoryBudgets(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [key, val] of Object.entries(raw)) {
+    const num = Number(val);
+    if (typeof key === 'string' && key.length <= 40 && Number.isFinite(num) && num > 0) {
+      out[key] = Math.round(num * 100) / 100;
+    }
+  }
+  return out;
+}
+
 export async function GET(request) {
   try {
     const uid = getSessionUserId(request);
@@ -29,13 +41,14 @@ export async function GET(request) {
         WHERE user_id = ${uid}
         ORDER BY date DESC, created_at DESC
       `,
-      sql`SELECT monthly_budget FROM users WHERE id = ${uid} LIMIT 1`,
+      sql`SELECT monthly_budget, category_budgets FROM users WHERE id = ${uid} LIMIT 1`,
     ]);
 
     return Response.json({
       ok: true,
       transactions: txRows.map(mapTx),
       monthlyBudget: Number(userRows[0]?.monthly_budget) || 40000,
+      categoryBudgets: sanitizeCategoryBudgets(userRows[0]?.category_budgets),
     });
   } catch (err) {
     console.error('Transactions GET error:', err);
@@ -68,6 +81,17 @@ export async function POST(request) {
       }
       await sql`UPDATE users SET monthly_budget = ${budget} WHERE id = ${uid}`;
       return Response.json({ ok: true, monthlyBudget: budget });
+    }
+
+    // Update category budgets preference
+    if (body.categoryBudgets !== undefined) {
+      const clean = sanitizeCategoryBudgets(body.categoryBudgets);
+      await sql`
+        UPDATE users
+        SET category_budgets = ${JSON.stringify(clean)}::jsonb
+        WHERE id = ${uid}
+      `;
+      return Response.json({ ok: true, categoryBudgets: clean });
     }
 
     // Bulk import from localStorage

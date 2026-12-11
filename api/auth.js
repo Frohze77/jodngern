@@ -14,6 +14,10 @@ function sanitizeUser(row) {
     email: row.email,
     name: row.name,
     monthlyBudget: Number(row.monthly_budget) || 40000,
+    categoryBudgets:
+      row.category_budgets && typeof row.category_budgets === 'object' && !Array.isArray(row.category_budgets)
+        ? row.category_budgets
+        : {},
   };
 }
 
@@ -25,7 +29,7 @@ export async function GET(request) {
     }
     const sql = await ensureSchema();
     const rows = await sql`
-      SELECT id, email, name, monthly_budget
+      SELECT id, email, name, monthly_budget, category_budgets
       FROM users
       WHERE id = ${uid}
       LIMIT 1
@@ -63,6 +67,73 @@ export async function POST(request) {
       );
     }
 
+    if (body.action === 'updateProfile') {
+      const uid = getSessionUserId(request);
+      if (!uid) {
+        return Response.json({ error: 'UNAUTHORIZED', message: 'กรุณาเข้าสู่ระบบก่อน' }, { status: 401 });
+      }
+      const name = String(body.name || '').trim();
+      if (!name || name.length > 80) {
+        return Response.json(
+          { error: 'INVALID_NAME', message: 'กรุณากรอกชื่อที่แสดง (1–80 ตัวอักษร)' },
+          { status: 400 }
+        );
+      }
+      const sql = await ensureSchema();
+      const rows = await sql`
+        UPDATE users
+        SET name = ${name}
+        WHERE id = ${uid}
+        RETURNING id, email, name, monthly_budget, category_budgets
+      `;
+      if (rows.length === 0) {
+        return Response.json({ error: 'NOT_FOUND', message: 'ไม่พบบัญชีผู้ใช้' }, { status: 404 });
+      }
+      return Response.json({ ok: true, user: sanitizeUser(rows[0]) });
+    }
+
+    if (body.action === 'changePassword') {
+      const uid = getSessionUserId(request);
+      if (!uid) {
+        return Response.json({ error: 'UNAUTHORIZED', message: 'กรุณาเข้าสู่ระบบก่อน' }, { status: 401 });
+      }
+      const currentPassword = String(body.currentPassword || '');
+      const newPassword = String(body.newPassword || '');
+      if (!currentPassword) {
+        return Response.json(
+          { error: 'INVALID_PASSWORD', message: 'กรุณากรอกรหัสผ่านปัจจุบัน' },
+          { status: 400 }
+        );
+      }
+      if (newPassword.length < 6) {
+        return Response.json(
+          { error: 'INVALID_PASSWORD', message: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร' },
+          { status: 400 }
+        );
+      }
+
+      const sql = await ensureSchema();
+      const rows = await sql`
+        SELECT id, password_hash
+        FROM users
+        WHERE id = ${uid}
+        LIMIT 1
+      `;
+      if (rows.length === 0 || !verifyPassword(currentPassword, rows[0].password_hash)) {
+        return Response.json(
+          { error: 'INVALID_CREDENTIALS', message: 'รหัสผ่านปัจจุบันไม่ถูกต้อง' },
+          { status: 401 }
+        );
+      }
+
+      const nextHash = hashPassword(newPassword);
+      await sql`UPDATE users SET password_hash = ${nextHash} WHERE id = ${uid}`;
+      return Response.json(
+        { ok: true, message: 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว' },
+        { headers: { 'Set-Cookie': buildSessionCookie(uid, request) } }
+      );
+    }
+
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
 
@@ -96,7 +167,7 @@ export async function POST(request) {
       const inserted = await sql`
         INSERT INTO users (id, email, name, password_hash)
         VALUES (${id}, ${email}, ${name}, ${passwordHash})
-        RETURNING id, email, name, monthly_budget
+        RETURNING id, email, name, monthly_budget, category_budgets
       `;
 
       return Response.json(
@@ -107,7 +178,7 @@ export async function POST(request) {
 
     if (body.action === 'login') {
       const rows = await sql`
-        SELECT id, email, name, password_hash, monthly_budget
+        SELECT id, email, name, password_hash, monthly_budget, category_budgets
         FROM users
         WHERE email = ${email}
         LIMIT 1

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Plus,
   Minus,
@@ -14,22 +14,30 @@ import {
   LogIn,
   UserPlus,
   Loader2,
+  Repeat,
+  RotateCcw,
 } from 'lucide-react';
 import {
   INITIAL_TRANSACTIONS,
+  EXPENSE_CATEGORIES,
   formatCurrency,
 } from './data/mockData';
 import Sidebar from './components/Sidebar';
 import SummaryCards from './components/SummaryCards';
 import CashFlowChart from './components/CashFlowChart';
 import CategoryBreakdown from './components/CategoryBreakdown';
+import CategoryBudgetsPanel from './components/CategoryBudgetsPanel';
+import RecurringPanel from './components/RecurringPanel';
 import TransactionList from './components/TransactionList';
 import TransactionModal from './components/TransactionModal';
 import AuthModal from './components/AuthModal';
+import AccountModal from './components/AccountModal';
 
 const STORAGE_KEY = 'zentflow_transactions_v2';
 const THEME_KEY = 'zentflow_theme_v1';
 const BUDGET_KEY = 'zentflow_budget_v1';
+const CAT_BUDGET_KEY = 'zentflow_cat_budgets_v1';
+const RECURRING_KEY = 'zentflow_recurring_v1';
 const DEFAULT_MONTHLY_BUDGET = 40000;
 
 function getTodayLocalISO() {
@@ -79,6 +87,41 @@ function readLocalTransactions() {
   return [];
 }
 
+function readLocalCategoryBudgets() {
+  try {
+    const saved = localStorage.getItem(CAT_BUDGET_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+function readLocalRecurring() {
+  try {
+    const saved = localStorage.getItem(RECURRING_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function buildRecurringDate(ym, dayOfMonth) {
+  const [yStr, mStr] = ym.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const maxDay = new Date(year, month, 0).getDate();
+  const clampedDay = Math.min(maxDay, Math.max(1, Number(dayOfMonth) || 1));
+  return `${ym}-${String(clampedDay).padStart(2, '0')}`;
+}
+
 export default function App() {
   const [transactions, setTransactions] = useState(() => readLocalTransactions());
 
@@ -99,11 +142,15 @@ export default function App() {
     }
   });
 
+  const [categoryBudgets, setCategoryBudgets] = useState(() => readLocalCategoryBudgets());
+  const [recurringItems, setRecurringItems] = useState(() => readLocalRecurring());
+
   // Cloud Auth state
   const [currentUser, setCurrentUser] = useState(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState('login');
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState('overview');
   const [selectedMonth, setSelectedMonth] = useState(DEFAULT_MONTH);
@@ -119,18 +166,36 @@ export default function App() {
   const [budgetDraft, setBudgetDraft] = useState(String(monthlyBudget));
 
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
-  const showToast = useCallback((message) => {
-    setToast(message);
-    setTimeout(() => {
-      setToast((prev) => (prev === message ? null : prev));
-    }, 3200);
+  const showToast = useCallback((message, options = {}) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    const id = Date.now() + Math.random();
+    const duration = options.duration ?? (options.onAction ? 6000 : 3200);
+    setToast({
+      id,
+      message,
+      actionLabel: options.actionLabel || null,
+      onAction: options.onAction || null,
+    });
+    toastTimerRef.current = setTimeout(() => {
+      setToast((prev) => (prev && prev.id === id ? null : prev));
+    }, duration);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   // Load cloud data for logged-in user (and migrate any localStorage items seamlessly)
   const syncFromCloud = useCallback(
     async (user, { migrateLocal = false } = {}) => {
       const localItems = migrateLocal ? readLocalTransactions() : [];
+      const localRecurring = migrateLocal ? readLocalRecurring() : [];
 
       if (localItems.length > 0) {
         const importRes = await fetch('/api/transactions', {
@@ -144,25 +209,53 @@ export default function App() {
           try {
             localStorage.removeItem(STORAGE_KEY);
             localStorage.removeItem(BUDGET_KEY);
+            localStorage.removeItem(CAT_BUDGET_KEY);
           } catch {
             // ignore
           }
           if (user?.monthlyBudget) setMonthlyBudget(user.monthlyBudget);
+          if (user?.categoryBudgets) setCategoryBudgets(user.categoryBudgets);
           showToast(`ซิงก์สำเร็จ! ย้ายข้อมูลเดิม ${localItems.length} รายการขึ้น Cloud แล้ว`);
-          return;
+        }
+      } else {
+        const res = await fetch('/api/transactions');
+        if (res.ok) {
+          const data = await res.json();
+          setTransactions(data.transactions || []);
+          if (data.monthlyBudget) setMonthlyBudget(data.monthlyBudget);
+          if (data.categoryBudgets) setCategoryBudgets(data.categoryBudgets);
+          try {
+            localStorage.removeItem(BUDGET_KEY);
+            localStorage.removeItem(CAT_BUDGET_KEY);
+          } catch {
+            // ignore
+          }
         }
       }
 
-      const res = await fetch('/api/transactions');
-      if (res.ok) {
-        const data = await res.json();
-        setTransactions(data.transactions || []);
-        if (data.monthlyBudget) setMonthlyBudget(data.monthlyBudget);
-        try {
-          localStorage.removeItem(BUDGET_KEY);
-        } catch {
-          // ignore
+      // Sync recurring items
+      try {
+        if (localRecurring.length > 0) {
+          const recImportRes = await fetch('/api/recurring', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ importItems: localRecurring }),
+          });
+          if (recImportRes.ok) {
+            const recData = await recImportRes.json();
+            setRecurringItems(recData.recurring || []);
+            localStorage.removeItem(RECURRING_KEY);
+            return;
+          }
         }
+        const recRes = await fetch('/api/recurring');
+        if (recRes.ok) {
+          const recData = await recRes.json();
+          setRecurringItems(recData.recurring || []);
+          localStorage.removeItem(RECURRING_KEY);
+        }
+      } catch {
+        // ignore recurring sync errors on older backends
       }
     },
     [showToast]
@@ -229,6 +322,34 @@ export default function App() {
       // ignore
     }
   }, [monthlyBudget, currentUser, authChecking]);
+
+  // Persist category budgets to localStorage only when using guest/local mode
+  useEffect(() => {
+    if (authChecking || currentUser) return;
+    try {
+      if (Object.keys(categoryBudgets).length === 0) {
+        localStorage.removeItem(CAT_BUDGET_KEY);
+      } else {
+        localStorage.setItem(CAT_BUDGET_KEY, JSON.stringify(categoryBudgets));
+      }
+    } catch {
+      // ignore
+    }
+  }, [categoryBudgets, currentUser, authChecking]);
+
+  // Persist recurring templates to localStorage only when using guest/local mode
+  useEffect(() => {
+    if (authChecking || currentUser) return;
+    try {
+      if (recurringItems.length === 0) {
+        localStorage.removeItem(RECURRING_KEY);
+      } else {
+        localStorage.setItem(RECURRING_KEY, JSON.stringify(recurringItems));
+      }
+    } catch {
+      // ignore
+    }
+  }, [recurringItems, currentUser, authChecking]);
 
   const availableMonths = useMemo(() => {
     const set = new Set([DEFAULT_MONTH]);
@@ -329,6 +450,8 @@ export default function App() {
     try {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(BUDGET_KEY);
+      localStorage.removeItem(CAT_BUDGET_KEY);
+      localStorage.removeItem(RECURRING_KEY);
     } catch {
       // ignore
     }
@@ -337,9 +460,12 @@ export default function App() {
     setTransactions([]);
     setMonthlyBudget(DEFAULT_MONTHLY_BUDGET);
     setBudgetDraft(String(DEFAULT_MONTHLY_BUDGET));
+    setCategoryBudgets({});
+    setRecurringItems([]);
     setEditingBudget(false);
     setEditingTx(null);
     setModalOpen(false);
+    setAccountModalOpen(false);
     setConfirmClearOpen(false);
     setSelectedMonth(DEFAULT_MONTH);
     setActiveTab('overview');
@@ -395,23 +521,232 @@ export default function App() {
     );
   };
 
+  const handleSaveBatchTx = async (items) => {
+    if (!Array.isArray(items) || items.length === 0) return;
+
+    setTransactions((prev) => {
+      const existingIds = new Set(prev.map((t) => t.id));
+      const uniqueNew = items.filter((item) => !existingIds.has(item.id));
+      return [...uniqueNew, ...prev];
+    });
+
+    if (currentUser) {
+      try {
+        const res = await fetch('/api/transactions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ importItems: items }),
+        });
+        if (!res.ok) throw new Error('บันทึกไม่สำเร็จ');
+      } catch {
+        showToast('เกิดข้อผิดพลาดในการซิงก์รายการขึ้น Cloud');
+        return;
+      }
+    }
+
+    showToast(`เพิ่มจากสลิปสำเร็จ ${items.length} รายการเรียบร้อยแล้ว`);
+  };
+
+  const handleSaveCategoryBudgets = async (nextBudgets) => {
+    setCategoryBudgets(nextBudgets);
+    if (currentUser) {
+      try {
+        await fetch('/api/transactions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ categoryBudgets: nextBudgets }),
+        });
+      } catch {
+        showToast('ไม่สามารถบันทึกงบแยกหมวดขึ้น Cloud ได้');
+        return;
+      }
+    }
+    showToast('บันทึกงบประมาณแยกตามหมวดหมู่แล้ว');
+  };
+
+  const handleSaveRecurring = async (item) => {
+    setRecurringItems((prev) => {
+      const exists = prev.some((r) => r.id === item.id);
+      if (exists) return prev.map((r) => (r.id === item.id ? item : r));
+      return [...prev, item].sort((a, b) => a.dayOfMonth - b.dayOfMonth);
+    });
+
+    if (currentUser) {
+      try {
+        const res = await fetch('/api/recurring', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(item),
+        });
+        if (!res.ok) throw new Error('save failed');
+      } catch {
+        showToast('ไม่สามารถซิงก์รายการประจำขึ้น Cloud ได้');
+        return;
+      }
+    }
+    showToast(`บันทึกรายการประจำ "${item.title}" แล้ว`);
+  };
+
+  const handleDeleteRecurring = async (id) => {
+    const target = recurringItems.find((r) => r.id === id);
+    setRecurringItems((prev) => prev.filter((r) => r.id !== id));
+
+    if (currentUser) {
+      try {
+        await fetch(`/api/recurring?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } catch {
+        showToast('ไม่สามารถลบรายการประจำออกจาก Cloud ได้');
+        return;
+      }
+    }
+    if (target) showToast(`ลบรายการประจำ "${target.title}" แล้ว`);
+  };
+
+  const handleToggleRecurringActive = (item) => {
+    handleSaveRecurring({ ...item, active: !item.active });
+  };
+
+  const handleApplyRecurringItem = async (item, ym) => {
+    const tx = {
+      id: `tx-rec-${item.id}-${ym}`,
+      type: item.type,
+      title: item.title,
+      amount: item.amount,
+      category: item.category,
+      date: buildRecurringDate(ym, item.dayOfMonth),
+      paymentMethod: item.paymentMethod || 'bank',
+      note: item.note ? `${item.note} (รายการประจำ)` : 'รายการประจำรายเดือน',
+    };
+
+    setTransactions((prev) => {
+      if (prev.some((t) => t.id === tx.id)) return prev;
+      return [tx, ...prev];
+    });
+    setRecurringItems((prev) =>
+      prev.map((r) => (r.id === item.id ? { ...r, lastAppliedMonth: ym } : r))
+    );
+
+    if (currentUser) {
+      try {
+        await Promise.all([
+          fetch('/api/transactions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(tx),
+          }),
+          fetch('/api/recurring', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'markApplied', id: item.id, month: ym }),
+          }),
+        ]);
+      } catch {
+        showToast('เกิดข้อผิดพลาดในการซิงก์รายการประจำขึ้น Cloud');
+        return;
+      }
+    }
+
+    showToast(`บันทึกรายการประจำ "${item.title}" เข้าเดือน ${formatMonthLabel(ym)} แล้ว`);
+  };
+
+  const handleApplyAllDueRecurring = async (ym) => {
+    const due = recurringItems.filter((r) => r.active && r.lastAppliedMonth !== ym);
+    if (due.length === 0) return;
+
+    const newTxs = due.map((item) => ({
+      id: `tx-rec-${item.id}-${ym}`,
+      type: item.type,
+      title: item.title,
+      amount: item.amount,
+      category: item.category,
+      date: buildRecurringDate(ym, item.dayOfMonth),
+      paymentMethod: item.paymentMethod || 'bank',
+      note: item.note ? `${item.note} (รายการประจำ)` : 'รายการประจำรายเดือน',
+    }));
+
+    setTransactions((prev) => {
+      const ids = new Set(prev.map((t) => t.id));
+      return [...newTxs.filter((t) => !ids.has(t.id)), ...prev];
+    });
+    setRecurringItems((prev) =>
+      prev.map((r) => (r.active && r.lastAppliedMonth !== ym ? { ...r, lastAppliedMonth: ym } : r))
+    );
+
+    if (currentUser) {
+      try {
+        await fetch('/api/transactions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ importItems: newTxs }),
+        });
+        await Promise.all(
+          due.map((item) =>
+            fetch('/api/recurring', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'markApplied', id: item.id, month: ym }),
+            })
+          )
+        );
+      } catch {
+        showToast('เกิดข้อผิดพลาดในการซิงก์รายการประจำขึ้น Cloud');
+        return;
+      }
+    }
+
+    showToast(`บันทึกรายการประจำ ${due.length} รายการเข้าเดือน ${formatMonthLabel(ym)} แล้ว`);
+  };
+
+  const handleUndoDeleteTx = async (deletedTx) => {
+    if (!deletedTx) return;
+    setToast(null);
+    setTransactions((prev) => {
+      if (prev.some((t) => t.id === deletedTx.id)) return prev;
+      return [deletedTx, ...prev];
+    });
+
+    if (currentUser) {
+      try {
+        const res = await fetch('/api/transactions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(deletedTx),
+        });
+        if (!res.ok) throw new Error('restore failed');
+      } catch {
+        showToast('กู้คืนขึ้น Cloud ไม่สำเร็จ กรุณาลองใหม่');
+        return;
+      }
+    }
+
+    showToast(`กู้คืนรายการ "${deletedTx.title}" เรียบร้อยแล้ว`);
+  };
+
   const handleDeleteTx = async (id) => {
     const target = transactions.find((t) => t.id === id);
     setTransactions((prev) => prev.filter((t) => t.id !== id));
 
     if (currentUser) {
       try {
-        await fetch(`/api/transactions?id=${encodeURIComponent(id)}`, {
+        const res = await fetch(`/api/transactions?id=${encodeURIComponent(id)}`, {
           method: 'DELETE',
         });
+        if (!res.ok) throw new Error('delete failed');
       } catch {
+        if (target) {
+          setTransactions((prev) => (prev.some((t) => t.id === target.id) ? prev : [target, ...prev]));
+        }
         showToast('ไม่สามารถลบออกจาก Cloud ได้');
         return;
       }
     }
 
     if (target) {
-      showToast(`ลบรายการ "${target.title}" แล้ว`);
+      showToast(`ลบรายการ "${target.title}" แล้ว`, {
+        actionLabel: 'เลิกทำ',
+        onAction: () => handleUndoDeleteTx(target),
+        duration: 6000,
+      });
     }
   };
 
@@ -482,6 +817,30 @@ export default function App() {
 
   const chartMonth = selectedMonth === 'all' ? DEFAULT_MONTH : selectedMonth;
 
+  const dueRecurringForMonth = useMemo(
+    () => recurringItems.filter((r) => r.active && r.lastAppliedMonth !== chartMonth),
+    [recurringItems, chartMonth]
+  );
+
+  const budgetAlertCount = useMemo(() => {
+    const spent = {};
+    for (const tx of periodTransactions) {
+      if (tx.type === 'expense') {
+        spent[tx.category] = (spent[tx.category] || 0) + Number(tx.amount || 0);
+      }
+    }
+    let alerts = 0;
+    for (const cat of EXPENSE_CATEGORIES) {
+      const limit = Number(categoryBudgets[cat.id]) || 0;
+      if (limit > 0 && (spent[cat.id] || 0) >= limit * 0.8) {
+        alerts += 1;
+      }
+    }
+    return alerts;
+  }, [periodTransactions, categoryBudgets]);
+
+  const hasCategoryBudgets = Object.keys(categoryBudgets).length > 0;
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex transition-colors duration-200">
       <Sidebar
@@ -489,8 +848,10 @@ export default function App() {
         onSelectTab={setActiveTab}
         netBalance={summary.netBalance}
         hasTransactions={transactions.length > 0}
+        planningBadgeCount={dueRecurringForMonth.length + budgetAlertCount}
         currentUser={currentUser}
         onOpenAuth={handleOpenAuth}
+        onOpenAccountSettings={() => setAccountModalOpen(true)}
         onLogout={handleLogout}
         onQuickAdd={handleOpenAdd}
         onLoadSample={handleLoadSample}
@@ -516,6 +877,7 @@ export default function App() {
                   <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white">
                     {activeTab === 'overview' && 'ภาพรวมรายรับ-รายจ่าย'}
                     {activeTab === 'transactions' && 'รายการธุรกรรมทั้งหมด'}
+                    {activeTab === 'planning' && 'งบประมาณ & รายการประจำ'}
                     {activeTab === 'analytics' && 'วิเคราะห์กระแสเงินสด'}
                   </h2>
                   {authChecking ? (
@@ -691,6 +1053,49 @@ export default function App() {
 
           {activeTab === 'overview' && (
             <>
+              {dueRecurringForMonth.length > 0 && (
+                <div className="rounded-2xl bg-emerald-50/80 dark:bg-emerald-500/10 border border-emerald-200/80 dark:border-emerald-500/25 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 text-xs sm:text-sm">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                      <Repeat className="w-4.5 h-4.5" />
+                    </div>
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-white">
+                        มีรายการประจำ {dueRecurringForMonth.length} รายการที่ยังไม่ได้ลงในเดือน {formatMonthLabel(chartMonth)}
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        กดปุ่มด้านขวาเพื่อบันทึกรวดเดียว หรือเข้าไปจัดการได้ที่เมนู งบ &amp; รายการประจำ
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('planning')}
+                      className="px-3 py-2 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                    >
+                      ดูรายละเอียด
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleApplyAllDueRecurring(chartMonth)}
+                      className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs cursor-pointer"
+                    >
+                      บันทึกทั้งหมดเข้าเดือนนี้
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {hasCategoryBudgets && (
+                <CategoryBudgetsPanel
+                  compact
+                  transactions={periodTransactions}
+                  categoryBudgets={categoryBudgets}
+                  onSaveBudgets={handleSaveCategoryBudgets}
+                />
+              )}
+
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
                 <div className="xl:col-span-7">
                   <CashFlowChart
@@ -709,6 +1114,8 @@ export default function App() {
                 onDelete={handleDeleteTx}
                 onOpenAdd={handleOpenAdd}
                 limit={8}
+                exportLabel={selectedMonth}
+                onExported={(count) => showToast(`ส่งออกไฟล์ CSV เรียบร้อย (${count} รายการ)`)}
                 onViewAll={() => setActiveTab('transactions')}
               />
             </>
@@ -721,7 +1128,29 @@ export default function App() {
               onEdit={handleEditTx}
               onDelete={handleDeleteTx}
               onOpenAdd={handleOpenAdd}
+              exportLabel={selectedMonth}
+              onExported={(count) => showToast(`ส่งออกไฟล์ CSV เรียบร้อย (${count} รายการ)`)}
             />
+          )}
+
+          {activeTab === 'planning' && (
+            <div className="space-y-6">
+              <RecurringPanel
+                recurringItems={recurringItems}
+                targetMonth={chartMonth}
+                monthLabel={formatMonthLabel(chartMonth)}
+                onSaveItem={handleSaveRecurring}
+                onDeleteItem={handleDeleteRecurring}
+                onToggleActive={handleToggleRecurringActive}
+                onApplyItem={handleApplyRecurringItem}
+                onApplyAllDue={handleApplyAllDueRecurring}
+              />
+              <CategoryBudgetsPanel
+                transactions={periodTransactions}
+                categoryBudgets={categoryBudgets}
+                onSaveBudgets={handleSaveCategoryBudgets}
+              />
+            </div>
           )}
 
           {activeTab === 'analytics' && (
@@ -741,6 +1170,9 @@ export default function App() {
         initialType={modalType}
         editingTx={editingTx}
         highlightSlip={highlightSlip}
+        existingTransactions={transactions}
+        isLoggedIn={Boolean(currentUser)}
+        onOpenAuth={handleOpenAuth}
         defaultDate={
           selectedMonth === 'all' || selectedMonth === DEFAULT_MONTH
             ? TODAY_ISO
@@ -748,6 +1180,7 @@ export default function App() {
         }
         onClose={() => setModalOpen(false)}
         onSave={handleSaveTx}
+        onSaveBatch={handleSaveBatchTx}
       />
 
       <AuthModal
@@ -756,6 +1189,14 @@ export default function App() {
         localCount={readLocalTransactions().length}
         onClose={() => setAuthModalOpen(false)}
         onAuthSuccess={handleAuthSuccess}
+      />
+
+      <AccountModal
+        isOpen={accountModalOpen}
+        currentUser={currentUser}
+        onClose={() => setAccountModalOpen(false)}
+        onUserUpdated={(updated) => setCurrentUser(updated)}
+        onToast={showToast}
       />
 
       {confirmClearOpen && (
@@ -806,9 +1247,21 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white text-xs sm:text-sm font-medium shadow-xl border border-slate-700/80">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{toast}</span>
+        <div className="fixed bottom-5 right-5 left-5 sm:left-auto z-50 flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white text-xs sm:text-sm font-medium shadow-xl border border-slate-700/80">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="truncate">{toast.message}</span>
+          </div>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              onClick={toast.onAction}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold shrink-0 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              {toast.actionLabel}
+            </button>
+          )}
         </div>
       )}
     </div>

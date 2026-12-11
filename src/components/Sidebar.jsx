@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   ArrowLeftRight,
   PieChart,
+  Target,
   Sparkles,
   Database,
   Trash2,
@@ -12,12 +13,14 @@ import {
   LogIn,
   LogOut,
   Cloud,
+  UserCog,
 } from 'lucide-react';
 import { formatCurrency } from '../data/mockData';
 
 const NAV_ITEMS = [
   { id: 'overview', label: 'ภาพรวมแดชบอร์ด', icon: LayoutDashboard },
   { id: 'transactions', label: 'รายการทั้งหมด', icon: ArrowLeftRight },
+  { id: 'planning', label: 'งบ & รายการประจำ', icon: Target },
   { id: 'analytics', label: 'วิเคราะห์การเงิน', icon: PieChart },
 ];
 
@@ -26,8 +29,10 @@ export default function Sidebar({
   onSelectTab,
   netBalance,
   hasTransactions,
+  planningBadgeCount = 0,
   currentUser,
   onOpenAuth,
+  onOpenAccountSettings,
   onLogout,
   onQuickAdd,
   onLoadSample,
@@ -104,7 +109,12 @@ export default function Sidebar({
                       active ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'
                     }`}
                   />
-                  {item.label}
+                  <span className="flex-1 text-left truncate">{item.label}</span>
+                  {item.id === 'planning' && planningBadgeCount > 0 && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300 tabular-nums">
+                      {planningBadgeCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -126,17 +136,30 @@ export default function Sidebar({
                   <Cloud className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">ซิงก์ Cloud ({currentUser.name})</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onLogout();
-                    onCloseMobile();
-                  }}
-                  className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200/70 dark:border-slate-700 transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  ออกจากระบบ
-                </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenAccountSettings?.();
+                      onCloseMobile();
+                    }}
+                    className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200/70 dark:border-slate-700 transition-colors cursor-pointer"
+                  >
+                    <UserCog className="w-3.5 h-3.5" />
+                    บัญชี
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onLogout();
+                      onCloseMobile();
+                    }}
+                    className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200/70 dark:border-slate-700 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    ออก
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/60 space-y-2">
